@@ -1,0 +1,106 @@
+name: DroidDeck-Ex preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ex-preview.yml']
+
+permissions:
+  contents: read
+
+concurrency: ex-preview
+env:
+  TAG: v0.9.1-ex.1-beta.1
+  APK: DroidDeck-Ex-0.9.1-ex.1-arm64.apk
+
+jobs:
+  build:
+    if: github.repository == 'Arc293/DroidDeck-Ex' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Prepare toolchains
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y rpm2cpio cpio zstd gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 patchelf ninja-build protobuf-compiler
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0' 'cmake;3.22.1'
+          bash tools/ci/resolve-ndk.sh
+          mkdir -p ~/.gradle
+          printf '%s\n' org.gradle.workers.max=2 kotlin.daemon.jvmargs=-Xmx6g >> ~/.gradle/gradle.properties
+      - name: Test Steam engine
+        working-directory: app/src/main/rust/stores
+        run: |
+          CFLAGS=-D_GNU_SOURCE CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked steam::
+      - name: Build runtime and APK
+        env:
+          DROIDDECK_CI_COMPONENTS: '0'
+        run: bash tools/build_local.sh
+      - name: Test release variant
+        run: ./gradlew -PndkVersion="$NDK_VERSION" -PskipRust=true :app:testReleaseUnitTest --tests 'com.droiddeck.launcher.ex.*'
+      - name: Check native bindings
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          unzip -p "$APK" lib/arm64-v8a/libdroiddeckstores.so > "$RUNNER_TEMP/stores.so"
+          nm -D --defined-only "$RUNNER_TEMP/stores.so" > "$RUNNER_TEMP/symbols"
+          for method in nativeStartPinned nativeExportSelected nativeInspectManifest; do
+            grep -F "Java_com_droiddeck_launcher_stores_steam_SteamNative_$method" "$RUNNER_TEMP/symbols"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-input
+          path: ${{ env.APK }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/ex-preview.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-input
+          path: input
+      - name: Sign and verify preview
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          aapt dump badging "input/$APK" > "$RUNNER_TEMP/badging"
+          grep -E "^package: name='com[.]droiddeck[.]launcher[.]ex' .*versionName='0[.]9[.]1-ex[.]1'" "$RUNNER_TEMP/badging"
+          export PASS="$(openssl rand -hex 32)"
+          ks="$RUNNER_TEMP/preview.p12"
+          keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass:env PASS -keypass:env PASS \
+            -alias preview -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=DroidDeck-Ex Preview"
+          apksigner sign --ks "$ks" --ks-pass env:PASS --out "$APK" "input/$APK"
+          apksigner verify --verbose --print-certs "$APK" > certificate.txt
+          grep -F 'CN=DroidDeck-Ex Preview' certificate.txt
+          zipalign -c 4 "$APK"
+          sha256sum "$APK" > SHA256SUMS
+      - name: Create GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "$APK" SHA256SUMS certificate.txt --prerelease \
+            --target "$GITHUB_SHA" --title "DroidDeck-Ex 0.9.1-ex.1 Beta 1" --notes-file docs/ex-preview.md
