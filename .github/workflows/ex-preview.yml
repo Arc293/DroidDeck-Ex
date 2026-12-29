@@ -37,7 +37,7 @@ jobs:
       - name: Prepare toolchains
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y rpm2cpio cpio zstd gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 patchelf ninja-build protobuf-compiler
+          sudo apt-get install -y rpm2cpio cpio zstd gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 patchelf ninja-build protobuf-compiler clang llvm lld
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sdkmanager --install 'platforms;android-34' 'build-tools;35.0.0' 'cmake;3.22.1'
           bash tools/ci/resolve-ndk.sh

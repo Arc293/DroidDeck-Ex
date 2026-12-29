@@ -601,8 +601,20 @@ if [[ "${DROIDDECK_SKIP_RUST:-0}" != 1 ]]; then
         save_step epic "${epic_key}" "${epic_out}"
     fi
 fi
+if [[ "${GITHUB_ACTIONS:-}" == true && "${ci_components}" != 1 ]]; then
+    python3 tools/components/prepare.py dirt-ws2
+    python3 tools/components/prepare.py upscale-bridges
+fi
 python3 tools/powervr/fetch.py
 bash tools/packs/build.sh app/build/packs
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    python3 -c 'from tools.release.runtime_inputs import PACK_NAMES
+from pathlib import Path
+for name in PACK_NAMES:
+    pack = Path("app/build/packs") / (name + ".tar.zst")
+    if not pack.is_file() or not pack.stat().st_size:
+        raise SystemExit(f"Missing add-on pack {pack}")'
+fi
 mkdir -p "${cache_dir}/ime"
 python3 "${repo_root}/tools/ime/prepare.py" --packages "${cache_dir}/ime" --download --output "${linuxfs_dir}"
 python3 tools/release/runtime_inputs.py record "${staging_dir}/mali-sources.json"
