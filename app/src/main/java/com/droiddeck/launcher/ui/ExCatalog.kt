@@ -42,7 +42,7 @@ internal fun ExCatalogButton() {
 }
 
 @Composable
-private fun ExCatalog(dismiss: () -> Unit) {
+internal fun ExCatalog(inSession: Boolean = false, dismiss: () -> Unit) {
     val ctx = LocalContext.current
     val repo = HubcapRepository.get(ctx)
     val registered = rememberExGames()
@@ -89,6 +89,7 @@ private fun ExCatalog(dismiss: () -> Unit) {
     }
     AppDialog(shown, close, "exCatalog", wide = true, maxWidth = 720.dp) {
         DialogTitleRow(stringResource(R.string.ex_catalog), close)
+        if (inSession || registered.isNotEmpty()) ExHint(stringResource(R.string.ex_steam_sync))
         val token = status.at(now)
         val active = token is TokenStatus.Active
         SegmentedTabs(listOf(0 to stringResource(R.string.ex_search), 1 to stringResource(R.string.ex_registered),
@@ -140,9 +141,13 @@ private fun ExCatalog(dismiss: () -> Unit) {
                     ExHint("Steam · ${game.appId}" + (saved?.let { " · " + stringResource(R.string.ex_count, it.depots.size) }.orEmpty()))
                     Actions {
                         SecondaryButton(stringResource(if (saved == null) R.string.ex_import else R.string.ex_refresh), enabled = !busy && active, compact = true) {
-                            runTask { repo.importGame(game.appId, game.name); message = ctx.getString(R.string.ex_saved, game.name) }
+                            runTask {
+                                repo.importGame(game.appId, game.name)
+                                if (saved == null && !inSession) LibraryView.showOwned(ctx, Store.STEAM)
+                                message = ctx.getString(R.string.ex_saved, game.name)
+                            }
                         }
-                        if (owned != null) PrimaryButton(stringResource(R.string.ex_install), enabled = !busy && active, compact = true) {
+                        if (!inSession && owned != null) PrimaryButton(stringResource(R.string.ex_install), enabled = !busy && active, compact = true) {
                             runTask {
                                 val bundle = repo.importGame(game.appId, game.name)
                                 val versions = bundle.depots.associate { it.depotId.toString() to it.manifestId }

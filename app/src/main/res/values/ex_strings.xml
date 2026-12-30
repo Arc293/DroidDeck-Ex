@@ -52,4 +52,5 @@
     <string name="ex_load_settings">Import settings</string>
     <string name="ex_transferred">Settings transferred</string>
     <string name="ex_invalid">Could not read or write these settings.</string>
+    <string name="ex_steam_sync">Installed imports appear as [Ex] shortcuts after a full Steam restart. Removing a registration removes its shortcut on restart and keeps the game. Close Steam to install games.</string>
 </resources>

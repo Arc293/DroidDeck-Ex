@@ -12,6 +12,7 @@ import shlex
 import shutil
 import struct
 import sys
+import zlib
 
 TAG = "droiddeck-app"
 
@@ -426,6 +427,36 @@ def install_art(acct, games):
         print("droiddeck-steam-shortcuts: %d piece(s) of art placed" % copied)
 
 
+EX_LAUNCHER = "/usr/local/bin/droiddeck-steam-shim"
+
+
+def ex_shortcuts(rows, games, existing):
+    taken = {int(game["appid"]) & 0xffffffff for game in games if game.get("exe")}
+    manual = set()
+    for entry in existing.values():
+        if not isinstance(entry, dict):
+            continue
+        exe = unquoted(entry.get(_vdf_key(entry, "Exe")))
+        tags = entry.get("tags")
+        if exe == EX_LAUNCHER and isinstance(tags, dict) and TAG in tags.values():
+            continue
+        if isinstance(entry.get("appid"), int):
+            taken.add(entry["appid"] & 0xffffffff)
+        if exe == EX_LAUNCHER:
+            manual.add(entry.get(_vdf_key(entry, "AppName")))
+    for row in rows:
+        steam_id = row["id"]
+        if type(steam_id) is not int or not 0 < steam_id <= 0x7fffffff:
+            raise ValueError("invalid Steam app ID")
+        appid = zlib.crc32(f"droiddeck-ex:{steam_id}".encode()) | 0x80000000
+        name = row["name"].replace("\x00", "").strip() + " [Ex]"
+        if appid in taken or name in manual:
+            continue
+        taken.add(appid)
+        yield dict(appid=appid, name=name, exe=EX_LAUNCHER, dir="/usr/local/bin", native=True,
+                   launch=f"steam://rungameid/{steam_id}", art=row.get("art", {}))
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -468,6 +499,15 @@ def main():
             games.extend(apps)
         except (OSError, ValueError) as e:
             print("droiddeck-steam-shortcuts: could not read the Android apps (%s); keeping the file unchanged" % e)
+            return 1
+    ex_games = os.environ.get("DD_EX_GAMES")
+    if ex_games:
+        try:
+            with open(ex_games, encoding="utf-8") as f:
+                rows = json.load(f)
+            games.extend(list(ex_shortcuts(rows, games, existing)))
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
+            print("droiddeck-steam-shortcuts: invalid Ex listing (%s); keeping the file unchanged" % e)
             return 1
     wanted, seen = {}, {}
     for game in games:

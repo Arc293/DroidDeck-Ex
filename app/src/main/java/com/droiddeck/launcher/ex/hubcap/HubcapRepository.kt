@@ -26,10 +26,14 @@ internal class HubcapRepository private constructor(context: Context) {
     val metadata = SteamCatalogMetadata(File(context.cacheDir, "ex-steam.json"))
 
     private fun record(id: Int) = File(root, "$id.json")
+    internal fun registeredIds(): Set<Int> = readBundles().map { it.appId }.toSet()
+
     private fun reload() {
-        catalog.value = root.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull {
-            runCatching { Json.decodeFromString<ManifestBundle>(it.readText()) }.getOrNull()
-        }.sortedBy { it.name.lowercase() }
+        catalog.value = readBundles().sortedBy { it.name.lowercase() }
+    }
+
+    private fun readBundles() = root.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull {
+        runCatching { Json.decodeFromString<ManifestBundle>(it.readText()) }.getOrNull()
     }
 
     suspend fun load() = withContext(Dispatchers.IO) { changes.withLock { reload() } }

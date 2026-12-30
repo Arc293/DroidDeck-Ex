@@ -46,12 +46,67 @@ class ShortcutsTest(unittest.TestCase):
         path = installed(GUEST + '/' + exe)
         return dict(name=name, exe=path, folder=GUEST, dir=path.rsplit('/', 1)[0], appid=appid, seen=seen)
 
-    def run_writer(self, *games, android_apps=None):
+    def run_writer(self, *games, android_apps=None, ex_games=None):
         self.listing.write_text(json.dumps(list(games)))
         subprocess.run(['python3', str(BIN / 'droiddeck-steam-shortcuts'), str(self.steam), str(self.listing)],
                        check=True, capture_output=True,
-                       env={**os.environ, 'DD_ANDROID_APPS': str(android_apps or '')})
+                       env={**os.environ, 'DD_ANDROID_APPS': str(android_apps or ''), 'DD_EX_GAMES': str(ex_games or '')})
         return self.entries()
+
+    def test_ex_shortcut_sync_and_removal(self):
+        listing = self.root / 'ex.json'
+        image = self.root / 'art.jpg'
+        image.write_bytes(b'cover')
+        row = dict(id=123, name='Example', art={k: str(image) for k in ('p', 'hero', 'header', 'logo', 'icon')})
+        listing.write_text(json.dumps([row, row]))
+        game = self.game()
+        entries = self.run_writer(game, ex_games=listing)
+        self.assertEqual(len(entries), 2)
+        shortcut_id, = set(entries) - {APPID}
+        entry = entries[shortcut_id]
+        self.assertTrue(shortcut_id & 0x80000000)
+        self.assertEqual(entry['AppName'], 'Example [Ex]')
+        self.assertEqual(entry['Exe'], '"/usr/local/bin/droiddeck-steam-shim"')
+        self.assertEqual(entry['LaunchOptions'], 'steam://rungameid/123')
+        self.assertEqual(entry['icon'], str(image))
+        client = self.root / '.local/share/Steam/steamrtarm64/steam'
+        client.parent.mkdir(parents=True)
+        client.write_text('#!/bin/sh\necho "$1"\n')
+        client.chmod(0o755)
+        launch = BIN / Path(shortcuts.unquoted(entry['Exe'])).name
+        result = subprocess.run([launch, entry['LaunchOptions']], env={'HOME': str(self.root), 'PATH': '/usr/bin:/bin'},
+                                capture_output=True, check=True, text=True)
+        self.assertEqual(result.stdout.strip(), 'steam://rungameid/123')
+        files = [self.config / 'grid' / f'{shortcut_id}{suffix}.jpg' for suffix in ('p', '_hero', '', '_logo')]
+        for path in files:
+            self.assertEqual(path.read_bytes(), b'cover')
+        self.steam_edits(shortcut_id, AppName='My name')
+        again = self.run_writer(game, ex_games=listing)
+        self.assertEqual(again[shortcut_id]['AppName'], 'My name')
+        self.assertEqual(set(again), set(entries))
+        self.assertEqual(set(self.run_writer(game)), {APPID})
+        self.assertFalse(any(path.exists() for path in files))
+        self.assertTrue(image.exists())
+
+    def test_ex_invalid_listing_preserves_shortcuts(self):
+        self.run_writer(self.game())
+        path = self.config / 'shortcuts.vdf'
+        before = path.read_bytes()
+        listing = self.root / 'ex.json'
+        listing.write_text(json.dumps([dict(id='1;other', name='Bad')]))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_writer(ex_games=listing)
+        self.assertEqual(before, path.read_bytes())
+
+    def test_ex_never_claims_manual_shortcut(self):
+        row = dict(id=123, name='Manual')
+        game, = shortcuts.ex_shortcuts([row], [], {})
+        manual = shortcuts.shortcut(game)
+        manual['tags'] = {}
+        self.assertFalse(list(shortcuts.ex_shortcuts([row], [], {'0': manual})))
+        manual['AppName'] = 'Other name'
+        self.assertFalse(list(shortcuts.ex_shortcuts([row], [], {'0': manual})))
+        self.assertFalse(list(shortcuts.ex_shortcuts([row], [game], {})))
 
     def entries(self):
         data = shortcuts.parse((self.config / 'shortcuts.vdf').read_bytes())['shortcuts']

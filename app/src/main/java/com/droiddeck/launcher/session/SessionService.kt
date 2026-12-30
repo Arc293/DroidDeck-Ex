@@ -902,6 +902,11 @@ class SessionService : Service() {
             }
             guest.add("DD_ADDED_GAMES=" + listing.path)
             if (steamHere) runCatching {
+                com.droiddeck.launcher.ex.ExSteamShortcuts.listing(this, sessionDir)?.let {
+                    guest.add("DD_EX_GAMES=" + it.absolutePath)
+                }
+            }.onFailure { Log.w(TAG, "Ex Steam shortcuts", it) }
+            if (steamHere) runCatching {
                 guest.addAll(com.droiddeck.launcher.frontend.AndroidSteamApps.sessionEnvironment(this, sessionDir))
             }.onFailure { Log.w(TAG, "Android Steam shortcuts", it) }
             if (OfflineMode.active(this)) guest.add("DD_STEAM_OFFLINE=1")

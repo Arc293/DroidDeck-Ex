@@ -1324,6 +1324,13 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host.open = null
             if (a.paused) a.onResume() else a.onPause()
         }
+        if (a.steam) {
+            var catalogOpen by remember { mutableStateOf(false) }
+            DrawerActionButton(stringResource(R.string.ex_catalog), Icons.Outlined.Layers, modifier = track("ex-catalog")) {
+                catalogOpen = true
+            }
+            if (catalogOpen) ExCatalog(inSession = true) { catalogOpen = false }
+        }
         if (a.snapshotsOn) DrawerActionButton(
             stringResource(if (a.savingSnapshot) R.string.snapshot_saving else R.string.drawer_save_quit),
             Icons.Outlined.Save, modifier = track("save-quit"),
